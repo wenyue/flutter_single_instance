@@ -6,11 +6,20 @@ import 'package:grpc/grpc.dart';
 
 /// Handles focus and data requests from other instances.
 class FocusService extends FocusServiceBase {
+  /// A deferred listener can reject calls as soon as shutdown begins.
+  FocusService({this.accepting});
+
+  /// Null retains the legacy focus-only behavior.
+  final bool Function()? accepting;
+
   @override
   Future<InstanceResponse> sendRequest(
     ServiceCall call,
     InstanceRequest request,
   ) async {
+    if (accepting?.call() == false) {
+      throw GrpcError.unavailable('Instance is stopping');
+    }
     final handler = FlutterSingleInstance.onRequest;
     if (handler == null) {
       throw GrpcError.unimplemented('No request handler registered');
@@ -43,6 +52,10 @@ class FocusService extends FocusServiceBase {
 
     logger.finest('Received focus request from another instance');
 
+    if (accepting != null &&
+        (!accepting!() || FlutterSingleInstance.onFocus == null)) {
+      return FocusResponse(success: false, error: 'Instance unavailable');
+    }
     if (FlutterSingleInstance.onFocus != null) {
       try {
         final metadata =
@@ -53,6 +66,9 @@ class FocusService extends FocusServiceBase {
         logger.finest('onFocus hook executed with $metadata');
       } catch (e, s) {
         logger.finest('Failed to run onFocus hook', e, s);
+        if (accepting != null) {
+          return FocusResponse(success: false, error: 'Focus handler failed');
+        }
       }
     }
 
