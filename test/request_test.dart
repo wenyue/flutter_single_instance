@@ -38,11 +38,25 @@ Future<_SecondInstance> _discover(FocusService service) async {
   final dir = await Directory.systemTemp.createTemp('request_test');
   addTearDown(() => dir.delete(recursive: true));
   final file = File.fromUri(dir.uri.resolve('instance.pid'));
-  await file.writeAsString(jsonEncode({'pid': pid, 'port': port}));
-
-  // A directory at the lock path makes opening the lock file fail even on
-  // systems where a second lock from the same process would succeed.
-  await Directory('${file.path}.lock').create();
+  // Hold the actual discovery lock in a separate process. A stale PID file
+  // or an inaccessible lock file must never be treated as a serving peer.
+  final child = await Process.start(
+    '${Platform.environment["FLUTTER_ROOT"]}/bin/cache/dart-sdk/bin/dart${Platform.isWindows ? ".exe" : ""}',
+    [
+      'test/support/lease_owner.dart',
+      file.path,
+      jsonEncode({'pid': pid, 'port': port})
+    ],
+  );
+  addTearDown(() async {
+    await child.stdin.close();
+    await child.exitCode.timeout(const Duration(seconds: 10));
+  });
+  final ready = child.stdout
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .first;
+  expect(await ready.timeout(const Duration(seconds: 10)), 'exclusive');
   final client = _SecondInstance(file);
   expect(await client.isFirstInstance(), isFalse);
   return client;

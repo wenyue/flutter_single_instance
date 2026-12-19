@@ -41,7 +41,6 @@ void main() {
   Future<InstanceLease> discover() => InstanceLease.acquire(
         file,
         const Duration(milliseconds: 150),
-        allowTakeover: true,
       );
 
   test('acquire does not advertise a peer before publication', () async {
@@ -57,10 +56,29 @@ void main() {
     await expectLater(client.acquire(), throwsStateError);
   });
 
+  test('both entry points discover a peer only after publication', () async {
+    final debug = FlutterSingleInstance.debugMode;
+    addTearDown(() => FlutterSingleInstance.debugMode = debug);
+    FlutterSingleInstance.debugMode = false;
+    final simple = _App(file);
+    expect(await simple.isFirstInstance(), isFalse);
+    expect(await simple.focus(null, false), 'No instance to focus');
+    child.stdin.writeln('publish');
+    await expectStep('publish');
+    await file.writeAsString(jsonEncode({'pid': child.pid, 'port': 12345}));
+    expect(await simple.isFirstInstance(), isFalse);
+    final advanced = _App(file);
+    expect(await advanced.acquire(), InstanceAcquisition.existing);
+    await expectLater(advanced.listen(), throwsStateError);
+    await expectLater(advanced.isFirstInstance(), throwsStateError);
+  });
+
   test('a filesystem failure is not a peer', () async {
     await expectLater(
-      InstanceLease.acquire(File('${dir.path}/missing/app.pid'), Duration.zero,
-          allowTakeover: true),
+      InstanceLease.acquire(
+        File('${dir.path}/missing/app.pid'),
+        Duration.zero,
+      ),
       throwsA(isA<FileSystemException>()),
     );
   });
